@@ -7,6 +7,7 @@ from generic_config_updater.services_validator import (
     caclmgrd_validator,
     vlanintf_validator,
     port_speed_change_validator,
+    rsyslog_validator,
 )
 from generic_config_updater.services_validator import gnmi_validator
 
@@ -375,6 +376,15 @@ class TestServiceValidator(unittest.TestCase):
             msg = "case failed: {}".format(str(entry))
 
             vlanintf_validator(entry["old"], entry["upd"], None)
+
+        subprocess_calls = []
+        subprocess_call_index = 0
+        rc = rsyslog_validator(
+            {},
+            {"SYSLOG_SERVER": {"10.0.0.5": {"protocol": "tls"}}},
+            None,
+        )
+        self.assertFalse(rc)
 
     @patch("generic_config_updater.services_validator.subprocess.run")
     def test_port_speed_change_validator(self, mock_subprocess):

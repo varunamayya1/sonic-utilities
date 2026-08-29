@@ -91,6 +91,29 @@ def _service_restart(svc_name):
     return rc == 0
 
 
+def rsyslog_validator(old_config, upd_config, keys):
+    upd_syslog = upd_config.get("SYSLOG_SERVER", {})
+
+    for server, row in (upd_syslog or {}).items():
+        if not isinstance(row, dict):
+            continue
+        proto = str(row.get("protocol", "")).lower()
+        ts = str(row.get("transport_security", "")).lower()
+        is_tls = proto == "tls" or ts in ("true", "tls", "enabled", "1")
+        if is_tls and not row.get("tls_profile_id"):
+            logger.log(logger.LOG_PRIORITY_ERROR,
+                       f"SYSLOG_SERVER|{server} TLS requires tls_profile_id",
+                       print_to_console)
+            return False
+        if row.get("tls_profile_id") and not is_tls:
+            logger.log(logger.LOG_PRIORITY_ERROR,
+                       f"SYSLOG_SERVER|{server} tls_profile_id requires protocol tls",
+                       print_to_console)
+            return False
+
+    return True
+
+
 def port_speed_change_validator(old_config, upd_config, keys):
     old_ports = old_config.get("PORT", {})
     upd_ports = upd_config.get("PORT", {})
