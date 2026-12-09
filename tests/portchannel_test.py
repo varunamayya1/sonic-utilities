@@ -253,6 +253,32 @@ class TestPortChannel(object):
         assert result.exit_code != 0
         assert 'Invalid value for \'--fallback-timeout\'' in result.output
 
+    @pytest.mark.parametrize("fallback_args", [[], ["--fallback", "false"], ["--fallback", "False"],
+                                               ["--fallback", "yes"]])
+    def test_add_portchannel_with_fallback_timeout_without_fallback_true(self, fallback_args):
+        runner = CliRunner()
+        db = Db()
+        obj = {'db':db.cfgdb}
+
+        # a fallback timeout needs --fallback true; fallback defaults to false
+        result = runner.invoke(config.config.commands["portchannel"].commands["add"],
+                               ["PortChannel0005"] + fallback_args + ["--fallback-timeout", "60"], obj=obj)
+        assert result.exit_code != 0
+        assert "--fallback-timeout requires --fallback true" in result.output
+        assert not db.cfgdb.get_entry("PORTCHANNEL", "PortChannel0005")
+
+    def test_add_portchannel_with_fallback_timeout_and_fallback_true_any_case(self):
+        runner = CliRunner()
+        db = Db()
+        obj = {'db':db.cfgdb}
+
+        result = runner.invoke(config.config.commands["portchannel"].commands["add"],
+                               ["PortChannel0005", "--fallback", "True", "--fallback-timeout", "60"], obj=obj)
+        assert result.exit_code == 0, result.output
+        entry = db.cfgdb.get_entry("PORTCHANNEL", "PortChannel0005")
+        assert entry.get("fallback") == "true"
+        assert entry.get("fallback_timeout") == "60"
+
     @pytest.mark.parametrize("lacp_mode", ["active", "passive", "Active", "PASSIVE"])
     def test_add_portchannel_with_lacp_mode_adhoc_validation(self, lacp_mode):
         config.ADHOC_VALIDATION = True
@@ -318,7 +344,125 @@ class TestPortChannel(object):
         assert entry['mtu'] == '9100'
         assert entry['system_mac'] == '00:01:01:01:01:02'
 
-    @pytest.mark.parametrize("command,value", [("lacp-mode", "passive")])
+    def test_set_portchannel_min_links(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "min-links", "PortChannel0001", "2")
+        assert result.exit_code == 0
+        assert self._entry(db, "PortChannel0001")['min_links'] == '2'
+
+    @pytest.mark.parametrize("min_links", ["0", "1025", "abc"])
+    def test_set_portchannel_invalid_min_links(self, min_links):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "min-links", "PortChannel0001", min_links)
+        assert result.exit_code != 0
+        assert self._entry(db, "PortChannel0001")['min_links'] == '1'
+
+    def test_set_portchannel_fast_rate(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fast-rate", "PortChannel0002", "false")
+        assert result.exit_code == 0
+        assert self._entry(db, "PortChannel0002")['fast_rate'] == 'false'
+
+    def test_enable_portchannel_fallback_with_timeout(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback", "PortChannel0001", "true", "--fallback-timeout", "60")
+        assert result.exit_code == 0
+        entry = self._entry(db, "PortChannel0001")
+        assert entry['fallback'] == 'true'
+        assert entry['fallback_timeout'] == '60'
+
+    def test_enable_portchannel_fallback_without_timeout(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback", "PortChannel0001", "true")
+        assert result.exit_code == 0
+        entry = self._entry(db, "PortChannel0001")
+        assert entry['fallback'] == 'true'
+        assert entry['fallback_timeout'] == '90'
+
+    def test_reenable_portchannel_fallback_keeps_timeout(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        assert self._set_lacp_option(obj, "fallback-timeout", "PortChannel0002", "45").exit_code == 0
+        assert self._set_lacp_option(obj, "fallback", "PortChannel0002", "false").exit_code == 0
+        result = self._set_lacp_option(obj, "fallback", "PortChannel0002", "true")
+        assert result.exit_code == 0
+        entry = self._entry(db, "PortChannel0002")
+        assert entry['fallback'] == 'true'
+        assert entry['fallback_timeout'] == '45'
+
+    def test_disable_portchannel_fallback_keeps_timeout(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback", "PortChannel0002", "false")
+        assert result.exit_code == 0
+        entry = self._entry(db, "PortChannel0002")
+        assert entry['fallback'] == 'false'
+        assert entry['fallback_timeout'] == '90'
+        assert entry['fast_rate'] == 'true'
+
+    def test_disable_portchannel_fallback_with_timeout_fails(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback", "PortChannel0002", "false", "--fallback-timeout", "60")
+        assert result.exit_code != 0
+        assert "--fallback-timeout can only be used when enabling fallback" in result.output
+        assert self._entry(db, "PortChannel0002")['fallback'] == 'true'
+
+    def test_set_portchannel_fallback_timeout(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback-timeout", "PortChannel0002", "120")
+        assert result.exit_code == 0
+        assert self._entry(db, "PortChannel0002")['fallback_timeout'] == '120'
+
+    def test_set_portchannel_fallback_timeout_without_fallback(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback-timeout", "PortChannel0001", "120")
+        assert result.exit_code != 0
+        assert "Fallback is not configured on PortChannel0001" in result.output
+        assert 'fallback_timeout' not in self._entry(db, "PortChannel0001")
+
+    def test_set_portchannel_fallback_timeout_while_fallback_disabled(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        assert self._set_lacp_option(obj, "fallback", "PortChannel0002", "false").exit_code == 0
+        result = self._set_lacp_option(obj, "fallback-timeout", "PortChannel0002", "120")
+        assert result.exit_code == 0
+        assert "Fallback is disabled on PortChannel0002; the timeout takes effect when " \
+               "fallback is enabled." in result.output
+        entry = self._entry(db, "PortChannel0002")
+        assert entry['fallback'] == 'false'
+        assert entry['fallback_timeout'] == '120'
+
+    @pytest.mark.parametrize("fallback_timeout", ["0", "301"])
+    def test_set_portchannel_invalid_fallback_timeout(self, fallback_timeout):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "fallback-timeout", "PortChannel0002", fallback_timeout)
+        assert result.exit_code != 0
+        assert self._entry(db, "PortChannel0002")['fallback_timeout'] == '90'
+
+    @pytest.mark.parametrize("command,value", [("lacp-mode", "passive"), ("min-links", "2"),
+                                               ("fallback", "true"), ("fallback-timeout", "60"),
+                                               ("fast-rate", "true")])
     def test_set_lacp_option_on_non_existing_portchannel(self, command, value):
         db = Db()
         obj = {'db': db.cfgdb}
@@ -327,7 +471,9 @@ class TestPortChannel(object):
         assert result.exit_code != 0
         assert "PortChannel0005 is not present." in result.output
 
-    @pytest.mark.parametrize("command,value", [("lacp-mode", "passive")])
+    @pytest.mark.parametrize("command,value", [("lacp-mode", "passive"), ("min-links", "2"),
+                                               ("fallback", "true"), ("fallback-timeout", "60"),
+                                               ("fast-rate", "true")])
     def test_set_lacp_option_with_invalid_portchannel_name(self, command, value):
         db = Db()
         obj = {'db': db.cfgdb}
@@ -343,12 +489,15 @@ class TestPortChannel(object):
         db = Db()
         obj = {'db': db.cfgdb}
 
-        result = self._set_lacp_option(obj, "lacp-mode", "PortChannel0001", "passive")
+        result = self._set_lacp_option(obj, "min-links", "PortChannel0001", "2")
         assert result.exit_code != 0
         assert "Invalid configuration for PortChannel0001: must condition failed" in result.output
 
     @pytest.mark.parametrize("command,headers,values", [
-        ("lacp-mode", ["LACP Mode"], ["active"])])
+        ("lacp-mode", ["LACP Mode"], ["active"]),
+        ("min-links", ["Min Links"], ["1"]),
+        ("fallback", ["Fallback", "Fallback Timeout"], ["false", "90"]),
+        ("fast-rate", ["Fast Rate"], ["false"])])
     def test_show_portchannel_runtime_option(self, command, headers, values):
         runner = CliRunner()
         db = Db()
@@ -368,7 +517,7 @@ class TestPortChannel(object):
         assert result.exit_code == 0, result.output
         assert [line.split()[0] for line in result.output.splitlines()[2:]] == ["PortChannel0002"]
 
-    @pytest.mark.parametrize("command", ["lacp-mode"])
+    @pytest.mark.parametrize("command", ["lacp-mode", "min-links", "fallback", "fast-rate"])
     def test_show_portchannel_runtime_option_non_existing(self, command):
         runner = CliRunner()
         db = Db()
