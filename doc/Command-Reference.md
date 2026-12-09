@@ -11813,6 +11813,23 @@ This command displays all the port channels that are configured in the device an
       8  PortChannel8   LACP(A)(Up)  Ethernet8(S) Ethernet12(S)
   ```
 
+**show interfaces portchannel lacp-mode**
+
+This command displays the LACP activity mode that teamd is running with, for all port channels or for the given port channel. The values are read from the teamd state in STATE_DB (`LAG_TABLE`), not from CONFIG_DB, so after `config portchannel lacp-mode` it shows whether the change has been applied to the running teamd. A port channel that has no teamd state (for example, teamd is not running) is shown as N/A.
+
+- Usage:
+  ```
+  show interfaces portchannel lacp-mode [<portchannel_name>]
+  ```
+
+- Example:
+  ```
+  admin@sonic:~$ show interfaces portchannel lacp-mode PortChannel1
+  PortChannel    LACP Mode
+  -------------  -----------
+  PortChannel1   active
+  ```
+
 
 ### PortChannel Config commands
 
@@ -11831,17 +11848,41 @@ Command takes two optional arguements given below.
 1) min-links  - minimum number of links required to bring up the portchannel
 2) fallback - true/false. LACP fallback feature can be enabled / disabled.  When it is set to true, only one member port will be selected as active per portchannel during fallback mode. Refer https://github.com/sonic-net/SONiC/blob/master/doc/lag/LACP%20Fallback%20Feature%20for%20SONiC_v0.5.md for more details about fallback feature.
 3) fast-rate - true/false, default is false (slow). Option specifying the rate in which we'll ask our link partner to transmit LACPDU packets in 802.3ad mode. slow - request partner to transmit LACPDUs every 30 seconds, fast - request partner to transmit LACPDUs every 1 second. In slow mode 60-90 seconds needed to detect linkdown, in fast mode only 2-3 seconds.
+4) lacp-mode - active/passive, default is active. In active mode the portchannel always transmits LACPDUs. In passive mode it transmits LACPDUs only after receiving LACPDUs from the link partner, so at least one end of the link must be active.
+
+The LACP activity mode can be changed later on the existing portchannel with the `config portchannel lacp-mode` command.
 
 A port channel can be deleted only if it does not have any members or the members are already deleted. When a user tries to delete a port channel and the port channel still has one or more members that exist, the deletion of port channel is blocked. A port channel also cannot be deleted while a `DHCPV4_RELAY` entry uses it as `source_interface`; the error names the command to run first.
 
 - Usage:
   ```
-  config portchannel (add | del) <portchannel_name> [--min-links <num_min_links>] [--fallback (true | false)  [--fast-rate (true | false)]
+  config portchannel (add | del) <portchannel_name> [--min-links <num_min_links>] [--fallback (true | false)  [--fast-rate (true | false)] [--lacp-mode (active | passive)]
   ```
 
 - Example (Create the portchannel with name "PortChannel0011"):
   ```
   admin@sonic:~$ sudo config portchannel add PortChannel0011
+  ```
+
+- Example (Create the portchannel with name "PortChannel0012" in LACP passive mode):
+  ```
+  admin@sonic:~$ sudo config portchannel add PortChannel0012 --lacp-mode passive
+  ```
+
+**config portchannel lacp-mode**
+
+This command changes the LACP activity mode of an existing portchannel. The new value is written to CONFIG_DB and teammgrd applies it to the running teamd without recreating the portchannel, so the member ports are not removed and the portchannel does not flap because of the change. Use `show interfaces portchannel lacp-mode` to see the value teamd is running with.
+
+- lacp-mode - active/passive. In active mode the portchannel always transmits LACPDUs; in passive mode it transmits LACPDUs only after receiving them from the link partner.
+
+- Usage:
+  ```
+  config portchannel lacp-mode <portchannel_name> (active | passive)
+  ```
+
+- Example (Change "PortChannel0011" to LACP passive mode):
+  ```
+  admin@sonic:~$ sudo config portchannel lacp-mode PortChannel0011 passive
   ```
 
 **config portchannel member**

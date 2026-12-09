@@ -253,6 +253,131 @@ class TestPortChannel(object):
         assert result.exit_code != 0
         assert 'Invalid value for \'--fallback-timeout\'' in result.output
 
+    @pytest.mark.parametrize("lacp_mode", ["active", "passive", "Active", "PASSIVE"])
+    def test_add_portchannel_with_lacp_mode_adhoc_validation(self, lacp_mode):
+        config.ADHOC_VALIDATION = True
+        runner = CliRunner()
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = runner.invoke(config.config.commands["portchannel"].commands["add"],
+                               ["PortChannel0006", "--lacp-mode", lacp_mode], obj=obj)
+        print(result.exit_code)
+        print(result.output)
+        assert result.exit_code == 0
+        expected_active = 'true' if lacp_mode.lower() == 'active' else 'false'
+        entry = db.cfgdb.get_entry('PORTCHANNEL', 'PortChannel0006')
+        assert entry.get('active') == expected_active
+
+    @pytest.mark.parametrize("lacp_mode", ["auto", "static"])
+    def test_add_portchannel_with_invalid_lacp_mode(self, lacp_mode):
+        runner = CliRunner()
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = runner.invoke(config.config.commands["portchannel"].commands["add"],
+                               ["PortChannel0006", "--lacp-mode", lacp_mode], obj=obj)
+        print(result.exit_code)
+        print(result.output)
+        assert result.exit_code != 0
+        assert 'Invalid value for \'--lacp-mode\'' in result.output
+
+    def _add_portchannel(self, runner, obj, name, *options):
+        result = runner.invoke(config.config.commands["portchannel"].commands["add"],
+                               [name, *options], obj=obj)
+        assert result.exit_code == 0, result.output
+
+    def _entry(self, db, name):
+        return db.cfgdb.get_entry('PORTCHANNEL', name)
+
+    def test_portchannel_lacp_mode_default_active(self):
+        config.ADHOC_VALIDATION = True
+        runner = CliRunner()
+        db = Db()
+        obj = {'db': db.cfgdb}
+        self._add_portchannel(runner, obj, "PortChannel0007")
+        assert self._entry(db, "PortChannel0007")['active'] == 'true'
+
+    def _set_lacp_option(self, obj, command, *args):
+        runner = CliRunner()
+        result = runner.invoke(config.config.commands["portchannel"].commands[command], list(args), obj=obj)
+        print(result.exit_code)
+        print(result.output)
+        return result
+
+    @pytest.mark.parametrize("lacp_mode,active", [("passive", "false"), ("ACTIVE", "true")])
+    def test_set_portchannel_lacp_mode(self, lacp_mode, active):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "lacp-mode", "PortChannel0001", lacp_mode)
+        assert result.exit_code == 0
+        entry = self._entry(db, "PortChannel0001")
+        assert entry['active'] == active
+        # Other fields of the existing port channel are kept
+        assert entry['mtu'] == '9100'
+        assert entry['system_mac'] == '00:01:01:01:01:02'
+
+    @pytest.mark.parametrize("command,value", [("lacp-mode", "passive")])
+    def test_set_lacp_option_on_non_existing_portchannel(self, command, value):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, command, "PortChannel0005", value)
+        assert result.exit_code != 0
+        assert "PortChannel0005 is not present." in result.output
+
+    @pytest.mark.parametrize("command,value", [("lacp-mode", "passive")])
+    def test_set_lacp_option_with_invalid_portchannel_name(self, command, value):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, command, "PortChan005", value)
+        assert result.exit_code != 0
+        assert "PortChan005 is invalid!" in result.output
+
+    @patch("config.validated_config_db_connector.ValidatedConfigDBConnector.validated_mod_entry",
+           mock.Mock(side_effect=ValueError("must condition failed")))
+    @patch("validated_config_db_connector.device_info.is_yang_config_validation_enabled", mock.Mock(return_value=True))
+    def test_set_lacp_option_yang_validation_failure(self):
+        db = Db()
+        obj = {'db': db.cfgdb}
+
+        result = self._set_lacp_option(obj, "lacp-mode", "PortChannel0001", "passive")
+        assert result.exit_code != 0
+        assert "Invalid configuration for PortChannel0001: must condition failed" in result.output
+
+    @pytest.mark.parametrize("command,headers,values", [
+        ("lacp-mode", ["LACP Mode"], ["active"])])
+    def test_show_portchannel_runtime_option(self, command, headers, values):
+        runner = CliRunner()
+        db = Db()
+        show_cmd = show.cli.commands["interfaces"].commands["portchannel"].commands[command]
+
+        result = runner.invoke(show_cmd, [], obj=db)
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        assert re.split(r'\s{2,}', lines[0].strip()) == ['PortChannel'] + headers
+        rows = {line.split()[0]: line.split()[1:] for line in lines[2:]}
+        # PortChannel1001 is in CONFIG_DB only, so teamd has no running value for it
+        assert rows == {"PortChannel0001": values, "PortChannel0002": values,
+                        "PortChannel0003": values, "PortChannel0004": values,
+                        "PortChannel1001": ["N/A"] * len(values)}
+
+        result = runner.invoke(show_cmd, ["PortChannel0002"], obj=db)
+        assert result.exit_code == 0, result.output
+        assert [line.split()[0] for line in result.output.splitlines()[2:]] == ["PortChannel0002"]
+
+    @pytest.mark.parametrize("command", ["lacp-mode"])
+    def test_show_portchannel_runtime_option_non_existing(self, command):
+        runner = CliRunner()
+        db = Db()
+        show_cmd = show.cli.commands["interfaces"].commands["portchannel"].commands[command]
+
+        result = runner.invoke(show_cmd, ["PortChannel0029"], obj=db)
+        assert result.exit_code != 0
+        assert "No such PortChannel interface: PortChannel0029" in result.output
+
     def test_add_portchannel_member_with_invalid_name(self):
         runner = CliRunner()
         db = Db()

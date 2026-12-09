@@ -533,6 +533,13 @@ def is_portchannel_present_in_db(db, portchannel_name):
         return True
     return False
 
+LACP_MODE_ACTIVE = 'active'
+LACP_MODE_PASSIVE = 'passive'
+
+def lacp_mode_to_active_field(lacp_mode):
+    """Map CLI LACP mode to PORTCHANNEL.active CONFIG_DB value."""
+    return 'true' if lacp_mode.lower() == LACP_MODE_ACTIVE else 'false'
+
 def is_port_member_of_this_portchannel(db, port_name, portchannel_name):
     """Check if a port is member of given portchannel
     """
@@ -3136,15 +3143,21 @@ portchannel.add_command(bridge_port_protection.protection)
 @click.option('--fast-rate', default='false',
               type=click.Choice(['true', 'false'],
                                 case_sensitive=False))
+@click.option('--lacp-mode', default='active', show_default=True,
+              type=click.Choice(['active', 'passive'],
+                                case_sensitive=False),
+              help="LACP activity mode.")
 @click.pass_context
-def add_portchannel(ctx, portchannel_name, min_links, fallback, fallback_timeout, fast_rate):
+def add_portchannel(ctx, portchannel_name, min_links, fallback, fallback_timeout, fast_rate, lacp_mode):
     """Add port channel"""
+
 
     fvs = {
         'admin_status': 'up',
         'mtu': '9100',
         'lacp_key': 'auto',
         'fast_rate': fast_rate.lower(),
+        'active': lacp_mode_to_active_field(lacp_mode),
     }
 
     if min_links != 0:
@@ -3206,6 +3219,49 @@ def remove_portchannel(ctx, portchannel_name):
         db.set_entry('PORTCHANNEL', portchannel_name, None)
     except JsonPatchConflict:
         ctx.fail("{} is not present.".format(portchannel_name))
+
+
+def get_portchannel_entry(ctx, db, portchannel_name):
+    """Return the PORTCHANNEL entry of an existing port channel"""
+    if is_portchannel_name_valid(portchannel_name) is False:
+        ctx.fail("{} is invalid!, name should have prefix '{}' and suffix '{}'"
+                 .format(portchannel_name, CFG_PORTCHANNEL_PREFIX, CFG_PORTCHANNEL_NO))
+
+    entry = db.get_entry('PORTCHANNEL', portchannel_name)
+    if not entry:
+        ctx.fail("{} is not present.".format(portchannel_name))
+    return entry
+
+
+def update_portchannel_entry(ctx, db, portchannel_name, entry, fvs):
+    """Write the changed LACP fields of a port channel.
+
+    teammgrd applies the change to the running teamd without recreating the
+    port channel.
+    """
+    changed = {k: v for k, v in fvs.items() if entry.get(k) != v}
+    if not changed:
+        return
+
+    try:
+        db.mod_entry('PORTCHANNEL', portchannel_name, changed)
+    except JsonPatchConflict:
+        ctx.fail("{} is not present.".format(portchannel_name))
+    except ValueError as e:
+        ctx.fail("Invalid configuration for {}: {}".format(portchannel_name, e))
+
+
+@portchannel.command('lacp-mode')
+@click.argument('portchannel_name', metavar='<portchannel_name>', required=True)
+@click.argument('lacp_mode', metavar='(active | passive)', required=True,
+                type=click.Choice(['active', 'passive'], case_sensitive=False))
+@click.pass_context
+def set_portchannel_lacp_mode(ctx, portchannel_name, lacp_mode):
+    """Set the LACP activity mode of a port channel"""
+    db = ValidatedConfigDBConnector(ctx.obj['db'])
+    entry = get_portchannel_entry(ctx, db, portchannel_name)
+    update_portchannel_entry(ctx, db, portchannel_name, entry,
+                             {'active': lacp_mode_to_active_field(lacp_mode)})
 
 
 @portchannel.group(cls=clicommon.AbbreviationGroup, name='member')
